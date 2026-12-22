@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Resume Matcher</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1d2433; --muted:#6b7280; --accent:#4f46e5; --line:#e5e7eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:20px; }
+  nav { display:flex; gap:8px; padding:12px 24px; flex-wrap:wrap; }
+  nav button { padding:8px 16px; border:1px solid var(--line); background:var(--card); border-radius:8px; cursor:pointer; font-size:14px; }
+  nav button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { max-width:900px; margin:0 auto; padding:0 24px 40px; }
+  section { display:none; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; }
+  section.active { display:block; }
+  label { display:block; font-weight:600; margin:14px 0 6px; font-size:14px; }
+  textarea, input[type=text] { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  textarea { min-height:130px; resize:vertical; }
+  .go { margin-top:14px; padding:10px 20px; background:var(--accent); color:#fff; border:0; border-radius:8px; cursor:pointer; font-size:15px; }
+  .go.light { background:#fff; color:var(--accent); border:1px solid var(--accent); }
+  .go:disabled { opacity:.5; cursor:wait; }
+  .score { font-size:42px; font-weight:700; color:var(--accent); }
+  .tag { display:inline-block; padding:3px 10px; border-radius:99px; font-size:13px; margin:3px 4px 3px 0; }
+  .ok { background:#dcfce7; } .bad { background:#fee2e2; }
+  #chatbox { height:380px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; padding:12px; background:#fafafa; display:flex; flex-direction:column; }
+  .msg { margin:6px 0; padding:8px 12px; border-radius:10px; max-width:80%; white-space:pre-wrap; }
+  .user { background:var(--accent); color:#fff; align-self:flex-end; }
+  .bot { background:#eceefb; align-self:flex-start; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  .row input { flex:1; }
+  .row .go { margin:0; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-bottom:16px; }
+  .stat { border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-bottom:12px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+  .err { color:#b91c1c; }
+  .good { color:#15803d; }
+  .keybox { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px; background:#fafafa; }
+  .keybox code { background:#eee; padding:2px 6px; border-radius:4px; }
+  .bar { height:10px; background:#e5e7eb; border-radius:99px; overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .bar i.warn { background:#dc2626; }
+</style>
+</head>
+<body>
+<header><h1>AI Resume Matcher</h1></header>
+<nav>
+  <button class="tab active" data-t="analyzer">Resume Analyzer</button>
+  <button class="tab" data-t="chatbot">Chatbot</button>
+  <button class="tab" data-t="usage">API Key Usage</button>
+</nav>
+<main>
+  <!-- Analyzer -->
+  <section id="analyzer" class="active">
+    <label>Job description</label>
+    <textarea id="jd" placeholder="Job description-a inga paste pannunga"></textarea>
+    <label>Resume text (or upload PDF below)</label>
+    <textarea id="resume" placeholder="Resume text paste pannunga"></textarea>
+    <label>Resume PDF (optional)</label>
+    <input type="file" id="pdf" accept=".pdf">
+    <br>
+    <button class="go" id="analyzeBtn">Analyze</button>
+    <div id="result"></div>
+  </section>
+
+  <!-- Chatbot -->
+  <section id="chatbot">
+    <div id="chatbox"></div>
+    <div class="row">
+      <input type="text" id="chatInput" placeholder="Career pathi edhavadhu kelunga...">
+      <button class="go" id="sendBtn">Send</button>
+      <button class="go light" id="clearBtn">Clear</button>
+    </div>
+  </section>
+
+  <!-- Usage -->
+  <section id="usage">
+    <div class="keybox" id="keybox"></div>
+    <div class="stats" id="stats"></div>
+    <div id="budget"></div>
+    <h3>By feature</h3>
+    <table id="byFeature"></table>
+    <h3>Last 7 days</h3>
+    <table id="byDay"></table>
+    <h3>Recent calls</h3>
+    <table id="recent"></table>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---------- Tabs ----------
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('section').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  $(b.dataset.t).classList.add('active');
+  if (b.dataset.t === 'usage') loadUsage();
+});
+
+// ---------- Analyzer ----------
+$('analyzeBtn').onclick = async () => {
+  const fd = new FormData();
+  fd.append('job_description', $('jd').value);
+  fd.append('resume_text', $('resume').value);
+  if ($('pdf').files[0]) fd.append('resume_pdf', $('pdf').files[0]);
+  $('analyzeBtn').disabled = true;
+  $('result').innerHTML = '<p>Analyzing... konjam wait pannunga</p>';
+  try {
+    const r = await fetch('/api/analyze', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    const tags = (arr, cls) => (arr || []).map(x => `<span class="tag ${cls}">${esc(x)}</span>`).join('') || '<i>None</i>';
+    const list = arr => (arr || []).map(x => `<li>${esc(x)}</li>`).join('');
+    $('result').innerHTML = `
+      <div class="score">${esc(d.match_score)}%</div>
+      <p>${esc(d.summary)}</p>
+      <h4>Matching skills</h4>${tags(d.matching_skills, 'ok')}
+      <h4>Missing skills</h4>${tags(d.missing_skills, 'bad')}
+      <h4>Improvements</h4><ul>${list(d.improvements)}</ul>`;
+  } catch (e) {
+    $('result').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+  }
+  $('analyzeBtn').disabled = false;
+};
+
+// ---------- Chatbot ----------
+let history = [];
+function addMsg(text, cls) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  div.textContent = text;
+  $('chatbox').appendChild(div);
+  $('chatbox').scrollTop = $('chatbox').scrollHeight;
+}
+addMsg('Vanakkam! Resume, interview, job search pathi edhu venalum kelunga.', 'bot');
+
+async function send() {
+  const text = $('chatInput').value.trim();
+  if (!text) return;
+  $('chatInput').value = '';
+  addMsg(text, 'user');
+  history.push({ role: 'user', content: text });
+  $('sendBtn').disabled = true;
+  try {
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: history })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    history.push({ role: 'assistant', content: d.reply });
+    addMsg(d.reply, 'bot');
+  } catch (e) {
+    history.pop();
+    addMsg('Error: ' + e.message, 'bot');
+  }
+  $('sendBtn').disabled = false;
+  $('chatInput').focus();
+}
+$('sendBtn').onclick = send;
+$('chatInput').onkeydown = e => { if (e.key === 'Enter') send(); };
+$('clearBtn').onclick = () => { history = []; $('chatbox').innerHTML = ''; addMsg('Chat clear aachu.', 'bot'); };
+
+// ---------- API key usage ----------
+async function testKey() {
+  const btn = $('testBtn'), out = $('testOut');
+  btn.disabled = true; out.textContent = 'Testing...'; out.className = '';
+  try {
+    const d = await (await fetch('/api/test-key', { method: 'POST' })).json();
+    out.textContent = d.message;
+    out.className = d.ok ? 'good' : 'err';
+    if (d.ok) loadUsage(true);
+  } catch (e) {
+    out.textContent = e.message; out.className = 'err';
+  }
+  btn.disabled = false;
+}
+
+async function loadUsage(keepMsg) {
+  const d = await (await fetch('/api/usage')).json();
+  const prev = keepMsg && $('testOut') ? $('testOut').outerHTML : '<span id="testOut"></span>';
+  $('keybox').innerHTML = d.key_configured
+    ? `<b>API key:</b> <code>${esc(d.key_masked)}</code> &nbsp; <b>Model:</b> <code>${esc(d.model)}</code>
+       <br><button class="go light" id="testBtn" style="margin-top:8px">Test key</button> ${prev}`
+    : `<span class="err"><b>API key set aagala.</b> .env file la ANTHROPIC_API_KEY paste panni app-a restart pannunga.</span>`;
+  if ($('testBtn')) $('testBtn').onclick = testKey;
+
+  $('stats').innerHTML = `
+    <div class="stat"><b>${d.total_calls}</b><span>Total API calls</span></div>
+    <div class="stat"><b>${d.total_input_tokens.toLocaleString()}</b><span>Input tokens</span></div>
+    <div class="stat"><b>${d.total_output_tokens.toLocaleString()}</b><span>Output tokens</span></div>
+    <div class="stat"><b>$${d.estimated_cost_usd}</b><span>Estimated cost</span></div>`;
+
+  $('budget').innerHTML = d.budget_usd > 0
+    ? `<div>Budget: $${d.estimated_cost_usd} / $${d.budget_usd} (${d.budget_used_pct}%)</div>
+       <div class="bar"><i class="${d.budget_used_pct >= 80 ? 'warn' : ''}" style="width:${Math.min(d.budget_used_pct, 100)}%"></i></div><br>`
+    : '';
+
+  $('byFeature').innerHTML = '<tr><th>Feature</th><th>Calls</th><th>Input</th><th>Output</th></tr>' +
+    (Object.entries(d.by_feature).map(([k, v]) =>
+      `<tr><td>${esc(k)}</td><td>${v.calls}</td><td>${v.input}</td><td>${v.output}</td></tr>`).join('')
+      || '<tr><td colspan="4">Innum calls illa</td></tr>');
+  $('byDay').innerHTML = '<tr><th>Date</th><th>Calls</th><th>Input</th><th>Output</th><th>Cost</th></tr>' +
+    (d.by_day.map(x =>
+      `<tr><td>${esc(x.day)}</td><td>${x.calls}</td><td>${x.input}</td><td>${x.output}</td><td>$${x.cost}</td></tr>`).join('')
+      || '<tr><td colspan="5">Innum calls illa</td></tr>');
+  $('recent').innerHTML = '<tr><th>Time</th><th>Feature</th><th>In</th><th>Out</th></tr>' +
+    (d.recent.map(x =>
+      `<tr><td>${esc(x.time)}</td><td>${esc(x.feature)}</td><td>${x.input_tokens}</td><td>${x.output_tokens}</td></tr>`).join('')
+      || '<tr><td colspan="4">Innum calls illa</td></tr>');
+}
+</script>
+</body>
+</html>
